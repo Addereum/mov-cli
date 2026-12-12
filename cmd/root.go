@@ -3,10 +3,11 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
-	"github.com/spf13/cobra"
 	"github.com/briandowns/spinner"
+	"github.com/spf13/cobra"
 
 	"github.com/Addereum/mov-cli/internal/config"
 	"github.com/Addereum/mov-cli/internal/engine"
@@ -14,17 +15,17 @@ import (
 	"github.com/Addereum/mov-cli/internal/tui"
 )
 
-var scraperFlag string
+var (
+	scraperFlag string
+	qualityFlag string
+)
 
 var rootCmd = &cobra.Command{
 	Use:   "mov-cli [query]",
 	Short: "Watch everything from your terminal",
 	Args:  cobra.MinimumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		query := args[0]
-		for i := 1; i < len(args); i++ {
-			query += " " + args[i]
-		}
+		query := strings.Join(args, " ")
 
 		pluginPath, err := config.FindPlugin(scraperFlag)
 		if err != nil {
@@ -57,17 +58,25 @@ var rootCmd = &cobra.Command{
 			os.Exit(0)
 		}
 
+		// Optional 2nd-stage stream resolution if plugin exports resolve(url)
+		stream, err := engine.ResolveStream(pluginPath, selected)
+		if err != nil {
+			fmt.Printf("[mov-cli] ❌ Failed to resolve stream: %v\n", err)
+			os.Exit(1)
+		}
+
 		fmt.Printf("[mov-cli] 🎬 Playing '%s' via MPV...\n", selected.Title)
 
-		err = player.PlayVideo(selected.URL)
-		if err != nil {
+		if err := player.PlayVideo(stream.URL, stream.Headers, qualityFlag); err != nil {
 			fmt.Printf("[mov-cli] ❌ Playback Error: %v\n", err)
+			os.Exit(1)
 		}
 	},
 }
 
 func init() {
 	rootCmd.Flags().StringVarP(&scraperFlag, "scraper", "s", "youtube", "Scraper / plugin to use (default: youtube)")
+	rootCmd.Flags().StringVarP(&qualityFlag, "quality", "q", "best", "Max video quality (e.g. 1080, 720, 480, best)")
 }
 
 func Execute() {

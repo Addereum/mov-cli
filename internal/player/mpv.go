@@ -1,19 +1,17 @@
 package player
 
 import (
+	"bytes"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
-	"runtime"
 	"path/filepath"
+	"runtime"
+	"strings"
 )
 
-func PlayVideo(url string) error {
-	ytdlp := exec.Command("yt-dlp", "-o", "-", url, "--js-runtimes", "node", "--remote-components", "ejs:github")
-	
+func resolveMpvPath() string {
 	mpvPath := "mpv"
-	// Smart fallback for Windows users who use portable MPV
 	if runtime.GOOS == "windows" {
 		home, _ := os.UserHomeDir()
 		portableMpv := filepath.Join(home, "Desktop", "mov", "mpv", "mpv.exe")
@@ -21,26 +19,58 @@ func PlayVideo(url string) error {
 			mpvPath = portableMpv
 		}
 	}
+	return mpvPath
+}
 
-	mpv := exec.Command(mpvPath, "-")
+// PlayVideo launches MPV directly with the target URL so MPV handles yt-dlp
+// natively (faster startup, full seeking, adaptive 1080p/4K, hardware decode,
+// and zero zombie yt-dlp pipe processes).
+func PlayVideo(videoURL string, headers map[string]string, quality string) error {
+	mpvPath := resolveMpvPath()
 
-	pipe, err := ytdlp.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	mpv.Stdin = pipe
-
-	mpv.Stdout = io.Discard
-	mpv.Stderr = io.Discard
-
-	if err := ytdlp.Start(); err != nil {
-		return fmt.Errorf("failed to start yt-dlp: %v", err)
-	}
-	if err := mpv.Start(); err != nil {
-		return fmt.Errorf("failed to start mpv: %v", err)
+	args := []string{
+		"--force-window=immediate",
+		"--ytdl=yes",
+		"--ytdl-raw-options=no-warnings=",
 	}
 
-	mpv.Wait()
-	ytdlp.Process.Kill()
+	// Optional quality cap (e.g. "1080", "720", "480", or "best")
+	q := strings.TrimSpace(strings.ToLower(quality))
+	if q != "" && q != "best" {
+		q = strings.TrimSuffix(q, "p")
+		args = append(args, fmt.Sprintf("--ytdl-format=bestvideo[height<=?%s]+bestaudio/best[height<=?%s]/best", q, q))
+	}
+
+	// Forward optional HTTP headers (e.g. Referer / User-Agent from custom scrapers)
+	if len(headers) > 0 {
+		var hdrFields []string
+		for k, v := range headers {
+			if strings.EqualFold(k, "referer") {
+				args = append(args, "--referrer="+v)
+			} else if strings.EqualFold(k, "user-agent") {
+				args = append(args, "--user-agent="+v)
+			} else {
+				hdrFields = append(hdrFields, fmt.Sprintf("%s: %s", k, v))
+			}
+		}
+		if len(hdrFields) > 0 {
+			args = append(args, "--http-header-fields="+strings.Join(hdrFields, ","))
+		}
+	}
+
+	args = append(args, videoURL)
+
+	mpv := exec.Command(mpvPath, args...)
+	var stderrBuf bytes.Buffer
+	mpv.Stderr = &stderrBuf
+
+	if err := mpv.Run(); err != nil {
+		errMsg := strings.TrimSpace(stderrBuf.String())
+		if errMsg != "" {
+			return fmt.Errorf("mpv exited with error: %v\n%s", err, errMsg)
+		}
+		return fmt.Errorf("failed to run mpv: %v", err)
+	}
+
 	return nil
 }
