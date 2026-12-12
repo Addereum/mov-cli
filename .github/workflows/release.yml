@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  build-archives:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,14 +54,89 @@ jobs:
           build_target darwin arm64
           build_target windows amd64
 
-          (cd dist && sha256sum mov-cli_* > checksums.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-archives
+          path: dist/mov-cli_*
+
+  build-arch-pkg:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build Arch Linux .pkg.tar.zst package
+        shell: bash
+        run: |
+          set -euo pipefail
+          pacman -Sy --noconfirm --needed git go
+          useradd -m builder
+          mkdir -p /tmp/archbuild dist
+          cp -r . /tmp/archbuild/mov-cli
+          TAG="${GITHUB_REF_NAME#v}"
+
+          # Build package from local checked-out tag cleanly via makepkg
+          cat > /tmp/archbuild/PKGBUILD <<EOF
+          pkgname=mov-cli-go
+          pkgver=${TAG//-/.}
+          pkgrel=1
+          pkgdesc="Watch everything from your terminal. (GoLang V5 Rewrite)"
+          arch=('x86_64')
+          url="https://github.com/Addereum/mov-cli"
+          license=('MIT')
+          depends=('mpv' 'yt-dlp')
+          optdepends=('ffmpeg: lossless MP4 remuxing for -r/--record and MP3 extraction')
+          provides=('mov-cli')
+          conflicts=('mov-cli' 'mov-cli-git' 'mov-cli-go-git')
+          options=('!debug')
+
+          build() {
+            cd "/tmp/archbuild/mov-cli"
+            export CGO_ENABLED=0
+            go build -trimpath -ldflags "-s -w" -o "\$srcdir/mov-cli" .
+          }
+
+          package() {
+            install -Dm755 "\$srcdir/mov-cli" "\$pkgdir/usr/bin/mov-cli"
+            install -dm755 "\$pkgdir/usr/share/mov-cli/plugins"
+            install -Dm644 "/tmp/archbuild/mov-cli"/plugins/*.js "\$pkgdir/usr/share/mov-cli/plugins/"
+          }
+          EOF
+
+          chown -R builder:builder /tmp/archbuild
+          su - builder -c "cd /tmp/archbuild && makepkg -f --noconfirm"
+          cp /tmp/archbuild/*.pkg.tar.zst dist/
           ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-package
+          path: dist/*.pkg.tar.zst
+
+  publish:
+    needs: [build-archives, build-arch-pkg]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        working-directory: release-files
+        run: |
+          sha256sum mov-cli* > checksums.txt
+          cat checksums.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           files: |
-            dist/mov-cli_*.tar.gz
-            dist/mov-cli_*.zip
-            dist/checksums.txt
+            release-files/mov-cli_*.tar.gz
+            release-files/mov-cli_*.zip
+            release-files/*.pkg.tar.zst
+            release-files/checksums.txt
