@@ -34,7 +34,9 @@ mov-cli -a -s soundcloud synthwave
 | `-s, --scraper <name>` | Select plugin (`youtube`, `mediathek`, `twitch`, `soundcloud`, or custom) | `mov-cli -s twitch <channel>` |
 | `-q, --quality <res>` | Cap max video resolution (`480`, `720`, `1080`, `best`) | `mov-cli -q 1080 cyberpunk` |
 | `-a, --audio` | Audio-only mode (`mpv --no-video` / MP3 when combined with `-d`) | `mov-cli -a lofi hip hop` |
-| `-d, --download` | Download selected result via `yt-dlp` into `~/Downloads` | `mov-cli -d -s mediathek tatort` |
+| `-d, --download` | Download/record headless via `yt-dlp` (crash-safe MPEG-TS for live streams) | `mov-cli -d -s twitch <channel> -o ~/Videos/` |
+| `-r, --record` | Watch live in MPV **and** record simultaneously (`--stream-record`) | `mov-cli -r -s twitch <channel> -o ~/Videos/live.ts` |
+| `-o, --output <path>` | Custom directory or file path for `-r` or `-d` (default: `~/Downloads`) | `mov-cli -r -o ~/Videos/ -s twitch <channel>` |
 | `-H, --history` | Open watch history and resume from last playback position | `mov-cli -H` |
 
 Inside the selection menu: **type** to fuzzy-filter, **↑ / ↓** to navigate, **Enter** to play/download, **Esc** to cancel.

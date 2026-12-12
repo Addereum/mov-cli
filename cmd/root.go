@@ -21,6 +21,8 @@ var (
 	qualityFlag  string
 	audioFlag    bool
 	downloadFlag bool
+	recordFlag   bool
+	outputFlag   string
 	historyFlag  bool
 )
 
@@ -104,12 +106,23 @@ var rootCmd = &cobra.Command{
 
 func playOrDownload(title, streamURL, scraper string, headers map[string]string) {
 	if downloadFlag {
-		if err := player.DownloadVideo(streamURL, headers, qualityFlag, audioFlag); err != nil {
+		if err := player.DownloadVideo(streamURL, headers, qualityFlag, audioFlag, outputFlag); err != nil {
 			fmt.Printf("[mov-cli] ❌ Download Error: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Println("[mov-cli] ✅ Download finished.")
 		return
+	}
+
+	var recPath string
+	if recordFlag {
+		var err error
+		recPath, err = player.ResolveRecordPath(outputFlag, title)
+		if err != nil {
+			fmt.Printf("[mov-cli] ❌ Invalid output path: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("[mov-cli] 🔴 Recording live stream to %s\n", recPath)
 	}
 
 	if scraper != "history" {
@@ -122,9 +135,13 @@ func playOrDownload(title, streamURL, scraper string, headers map[string]string)
 		fmt.Printf("[mov-cli] 🎬 Playing '%s' via MPV...\n", title)
 	}
 
-	if err := player.PlayVideo(streamURL, headers, qualityFlag, audioFlag); err != nil {
+	if err := player.PlayVideo(streamURL, headers, qualityFlag, audioFlag, recPath); err != nil {
 		fmt.Printf("[mov-cli] ❌ Playback Error: %v\n", err)
 		os.Exit(1)
+	}
+
+	if recPath != "" {
+		fmt.Printf("[mov-cli] ✅ Recording saved to %s\n", recPath)
 	}
 }
 
@@ -132,7 +149,9 @@ func init() {
 	rootCmd.Flags().StringVarP(&scraperFlag, "scraper", "s", "youtube", "Scraper / plugin to use (default: youtube)")
 	rootCmd.Flags().StringVarP(&qualityFlag, "quality", "q", "best", "Max video quality (e.g. 1080, 720, 480, best)")
 	rootCmd.Flags().BoolVarP(&audioFlag, "audio", "a", false, "Audio-only mode (mpv --no-video / mp3 download)")
-	rootCmd.Flags().BoolVarP(&downloadFlag, "download", "d", false, "Download selected result via yt-dlp into ~/Downloads")
+	rootCmd.Flags().BoolVarP(&downloadFlag, "download", "d", false, "Download/record headless via yt-dlp (crash-safe MPEG-TS for livestreams)")
+	rootCmd.Flags().BoolVarP(&recordFlag, "record", "r", false, "Watch live in MPV AND record simultaneously (--stream-record)")
+	rootCmd.Flags().StringVarP(&outputFlag, "output", "o", "", "Output directory or file path for -r / -d (default: ~/Downloads)")
 	rootCmd.Flags().BoolVarP(&historyFlag, "history", "H", false, "Browse watch history and resume playback")
 }
 
