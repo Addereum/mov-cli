@@ -1,0 +1,38 @@
+name: Bug Report
+description: Report a bug, crash, or broken plugin in mov-cli V5
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Briefly describe the bug and what you expected to happen.
+    validations:
+      required: true
+
+  - type: input
+    id: command
+    attributes:
+      label: Command used
+      placeholder: "mov-cli -s twitch example"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Linux (Arch / Omarchy)
+        - Linux (Debian / Ubuntu / Fedora / Other)
+        - macOS
+        - Windows
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output / Logs
+      render: shell

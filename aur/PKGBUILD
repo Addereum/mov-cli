@@ -7,6 +7,7 @@ arch=('x86_64' 'aarch64')
 url="https://github.com/Addereum/mov-cli"
 license=('MIT')
 depends=('mpv' 'yt-dlp')
+optdepends=('ffmpeg: lossless MP4 remuxing for -r/--record and MP3 extraction')
 makedepends=('git' 'go')
 provides=('mov-cli')
 conflicts=('mov-cli' 'mov-cli-git')

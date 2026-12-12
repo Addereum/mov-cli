@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Plugin API Documentation
+    url: https://github.com/Addereum/mov-cli/blob/v5/docs/plugin_api.md
+    about: Learn how to write your own JavaScript scraper plugin for mov-cli V5.

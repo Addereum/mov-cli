@@ -1,0 +1,67 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build cross-platform archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p dist
+
+          build_target() {
+            local goos="$1"
+            local goarch="$2"
+            local ext=""
+            [[ "$goos" == "windows" ]] && ext=".exe"
+
+            local stage="dist/stage-${goos}-${goarch}"
+            mkdir -p "${stage}/plugins"
+            echo "Building mov-cli ${TAG} for ${goos}/${goarch}..."
+            CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" \
+              go build -trimpath -ldflags="-s -w" -o "${stage}/mov-cli${ext}" .
+            cp -r plugins/*.js "${stage}/plugins/"
+            cp README.md "${stage}/"
+
+            if [[ "$goos" == "windows" ]]; then
+              (cd "${stage}" && zip -rq "../mov-cli_${TAG}_${goos}_${goarch}.zip" .)
+            else
+              tar -C "${stage}" -czf "dist/mov-cli_${TAG}_${goos}_${goarch}.tar.gz" .
+            fi
+            rm -rf "${stage}"
+          }
+
+          build_target linux amd64
+          build_target linux arm64
+          build_target darwin amd64
+          build_target darwin arm64
+          build_target windows amd64
+
+          (cd dist && sha256sum mov-cli_* > checksums.txt)
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/mov-cli_*.tar.gz
+            dist/mov-cli_*.zip
+            dist/checksums.txt
