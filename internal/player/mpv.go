@@ -3,6 +3,7 @@ package player
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -80,20 +81,20 @@ func ResolveRecordPath(outputPath, title string) (string, error) {
 	return p, nil
 }
 
-// PlayVideo launches MPV directly with the target URL so MPV handles yt-dlp
-// natively (fast startup, full seeking, adaptive 1080p/4K, resume position on quit,
-// and optional simultaneous live recording via --stream-record).
+// PlayVideo launches MPV directly for normal playback (fast startup, full seeking, 4K),
+// or uses a rock-solid yt-dlp -> io.TeeReader -> (file + mpv) pipeline when recordPath is set
+// (since mpv's built-in --stream-record fails on HLS/Twitch streams).
 func PlayVideo(videoURL string, headers map[string]string, quality string, audioOnly bool, recordPath string) error {
+	if recordPath != "" {
+		return playAndRecord(videoURL, headers, quality, audioOnly, recordPath)
+	}
+
 	mpvPath := resolveMpvPath()
 
 	args := []string{
 		"--ytdl=yes",
 		"--ytdl-raw-options=no-warnings=",
 		"--save-position-on-quit",
-	}
-
-	if recordPath != "" {
-		args = append(args, "--stream-record="+recordPath)
 	}
 
 	if audioOnly {
@@ -158,6 +159,99 @@ func PlayVideo(videoURL string, headers map[string]string, quality string, audio
 		return fmt.Errorf("failed to run mpv: %v", err)
 	}
 
+	return nil
+}
+
+// playAndRecord streams via yt-dlp --hls-use-mpegts into BOTH a crash-safe .ts file and MPV simultaneously.
+func playAndRecord(videoURL string, headers map[string]string, quality string, audioOnly bool, recordPath string) error {
+	ytArgs := []string{
+		"--no-warnings",
+		"--hls-use-mpegts",
+		"-o", "-",
+	}
+
+	if audioOnly {
+		ytArgs = append(ytArgs, "-f", "bestaudio/best")
+	} else {
+		q := strings.TrimSpace(strings.ToLower(quality))
+		if q != "" && q != "best" {
+			q = strings.TrimSuffix(q, "p")
+			ytArgs = append(ytArgs, "-f", fmt.Sprintf("best[height<=?%s]/bestvideo[height<=?%s]+bestaudio/best", q, q))
+		}
+	}
+
+	for k, v := range headers {
+		ytArgs = append(ytArgs, "--add-header", fmt.Sprintf("%s: %s", k, v))
+	}
+	ytArgs = append(ytArgs, videoURL)
+
+	outFile, err := os.Create(recordPath)
+	if err != nil {
+		return fmt.Errorf("failed to create recording file: %v", err)
+	}
+	defer outFile.Close()
+
+	ytdlp := exec.Command("yt-dlp", ytArgs...)
+	var ytStderr bytes.Buffer
+	ytdlp.Stderr = &ytStderr
+	ytStdout, err := ytdlp.StdoutPipe()
+	if err != nil {
+		return err
+	}
+
+	mpvArgs := []string{"--force-window=immediate", "-"}
+	if audioOnly {
+		mpvArgs = []string{"--no-video", "-"}
+	}
+	mpv := exec.Command(resolveMpvPath(), mpvArgs...)
+	mpvStdin, err := mpv.StdinPipe()
+	if err != nil {
+		return err
+	}
+	if audioOnly {
+		mpv.Stdout = os.Stdout
+		mpv.Stderr = os.Stderr
+	} else {
+		mpv.Stdout = io.Discard
+		mpv.Stderr = io.Discard
+	}
+
+	if err := ytdlp.Start(); err != nil {
+		return fmt.Errorf("failed to start yt-dlp: %v", err)
+	}
+	if err := mpv.Start(); err != nil {
+		_ = ytdlp.Process.Kill()
+		_ = ytdlp.Wait()
+		return fmt.Errorf("failed to start mpv: %v", err)
+	}
+
+	// Copy yt-dlp MPEG-TS stream simultaneously to disk and to MPV
+	var writtenBytes int64
+	copyDone := make(chan struct{})
+	go func() {
+		defer close(copyDone)
+		defer mpvStdin.Close()
+		tee := io.TeeReader(ytStdout, outFile)
+		writtenBytes, _ = io.Copy(mpvStdin, tee)
+	}()
+
+	_ = mpv.Wait()
+	_ = ytdlp.Process.Kill()
+	_ = ytdlp.Wait()
+	<-copyDone
+	_ = outFile.Sync()
+
+	if writtenBytes == 0 {
+		_ = outFile.Close()
+		_ = os.Remove(recordPath)
+		errMsg := strings.TrimSpace(ytStderr.String())
+		if errMsg != "" {
+			return fmt.Errorf("no stream data recorded:\n%s", errMsg)
+		}
+		return fmt.Errorf("no stream data recorded (stream may be offline)")
+	}
+
+	fmt.Printf("[mov-cli] 💾 Recorded %.2f MB\n", float64(writtenBytes)/(1024.0*1024.0))
 	return nil
 }
 
