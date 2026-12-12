@@ -11,20 +11,53 @@ import (
 
 	"github.com/Addereum/mov-cli/internal/config"
 	"github.com/Addereum/mov-cli/internal/engine"
+	"github.com/Addereum/mov-cli/internal/history"
 	"github.com/Addereum/mov-cli/internal/player"
 	"github.com/Addereum/mov-cli/internal/tui"
 )
 
 var (
-	scraperFlag string
-	qualityFlag string
+	scraperFlag  string
+	qualityFlag  string
+	audioFlag    bool
+	downloadFlag bool
+	historyFlag  bool
 )
 
 var rootCmd = &cobra.Command{
 	Use:   "mov-cli [query]",
 	Short: "Watch everything from your terminal",
-	Args:  cobra.MinimumNArgs(1),
+	Args:  cobra.ArbitraryArgs,
 	Run: func(cmd *cobra.Command, args []string) {
+		// Watch-History & Resume mode (-H / --history)
+		if historyFlag {
+			entries := history.Load()
+			if len(entries) == 0 {
+				fmt.Println("[mov-cli] No watch history yet.")
+				return
+			}
+			var items []engine.SearchResult
+			for _, e := range entries {
+				items = append(items, engine.SearchResult{
+					Title:   fmt.Sprintf("[%s] %s (%s)", e.Scraper, e.Title, e.PlayedAt),
+					URL:     e.URL,
+					Headers: e.Headers,
+				})
+			}
+			selected, err := tui.SelectResult(items)
+			if err != nil {
+				fmt.Println("\n[mov-cli] ❌ Cancelled.")
+				return
+			}
+			playOrDownload(selected.Title, selected.URL, "history", selected.Headers)
+			return
+		}
+
+		if len(args) == 0 {
+			_ = cmd.Help()
+			os.Exit(1)
+		}
+
 		query := strings.Join(args, " ")
 
 		pluginPath, err := config.FindPlugin(scraperFlag)
@@ -65,18 +98,42 @@ var rootCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
-		fmt.Printf("[mov-cli] 🎬 Playing '%s' via MPV...\n", selected.Title)
+		playOrDownload(selected.Title, stream.URL, scraperFlag, stream.Headers)
+	},
+}
 
-		if err := player.PlayVideo(stream.URL, stream.Headers, qualityFlag); err != nil {
-			fmt.Printf("[mov-cli] ❌ Playback Error: %v\n", err)
+func playOrDownload(title, streamURL, scraper string, headers map[string]string) {
+	if downloadFlag {
+		if err := player.DownloadVideo(streamURL, headers, qualityFlag, audioFlag); err != nil {
+			fmt.Printf("[mov-cli] ❌ Download Error: %v\n", err)
 			os.Exit(1)
 		}
-	},
+		fmt.Println("[mov-cli] ✅ Download finished.")
+		return
+	}
+
+	if scraper != "history" {
+		history.Add(title, streamURL, scraper, headers)
+	}
+
+	if audioFlag {
+		fmt.Printf("[mov-cli] 🎧 Playing Audio '%s' via MPV...\n", title)
+	} else {
+		fmt.Printf("[mov-cli] 🎬 Playing '%s' via MPV...\n", title)
+	}
+
+	if err := player.PlayVideo(streamURL, headers, qualityFlag, audioFlag); err != nil {
+		fmt.Printf("[mov-cli] ❌ Playback Error: %v\n", err)
+		os.Exit(1)
+	}
 }
 
 func init() {
 	rootCmd.Flags().StringVarP(&scraperFlag, "scraper", "s", "youtube", "Scraper / plugin to use (default: youtube)")
 	rootCmd.Flags().StringVarP(&qualityFlag, "quality", "q", "best", "Max video quality (e.g. 1080, 720, 480, best)")
+	rootCmd.Flags().BoolVarP(&audioFlag, "audio", "a", false, "Audio-only mode (mpv --no-video / mp3 download)")
+	rootCmd.Flags().BoolVarP(&downloadFlag, "download", "d", false, "Download selected result via yt-dlp into ~/Downloads")
+	rootCmd.Flags().BoolVarP(&historyFlag, "history", "H", false, "Browse watch history and resume playback")
 }
 
 func Execute() {

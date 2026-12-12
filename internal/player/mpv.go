@@ -23,22 +23,25 @@ func resolveMpvPath() string {
 }
 
 // PlayVideo launches MPV directly with the target URL so MPV handles yt-dlp
-// natively (faster startup, full seeking, adaptive 1080p/4K, hardware decode,
-// and zero zombie yt-dlp pipe processes).
-func PlayVideo(videoURL string, headers map[string]string, quality string) error {
+// natively (fast startup, full seeking, adaptive 1080p/4K, resume position on quit).
+func PlayVideo(videoURL string, headers map[string]string, quality string, audioOnly bool) error {
 	mpvPath := resolveMpvPath()
 
 	args := []string{
-		"--force-window=immediate",
 		"--ytdl=yes",
 		"--ytdl-raw-options=no-warnings=",
+		"--save-position-on-quit",
 	}
 
-	// Optional quality cap (e.g. "1080", "720", "480", or "best")
-	q := strings.TrimSpace(strings.ToLower(quality))
-	if q != "" && q != "best" {
-		q = strings.TrimSuffix(q, "p")
-		args = append(args, fmt.Sprintf("--ytdl-format=bestvideo[height<=?%s]+bestaudio/best[height<=?%s]/best", q, q))
+	if audioOnly {
+		args = append(args, "--no-video", "--ytdl-format=bestaudio/best")
+	} else {
+		args = append(args, "--force-window=immediate")
+		q := strings.TrimSpace(strings.ToLower(quality))
+		if q != "" && q != "best" {
+			q = strings.TrimSuffix(q, "p")
+			args = append(args, fmt.Sprintf("--ytdl-format=bestvideo[height<=?%s]+bestaudio/best[height<=?%s]/best", q, q))
+		}
 	}
 
 	// Forward optional HTTP headers (e.g. Referer / User-Agent from custom scrapers)
@@ -61,9 +64,19 @@ func PlayVideo(videoURL string, headers map[string]string, quality string) error
 	args = append(args, videoURL)
 
 	mpv := exec.Command(mpvPath, args...)
+	if audioOnly {
+		// Show interactive terminal playback progress/controls in audio-only mode
+		mpv.Stdin = os.Stdin
+		mpv.Stdout = os.Stdout
+		mpv.Stderr = os.Stderr
+		if err := mpv.Run(); err != nil {
+			return fmt.Errorf("failed to run mpv (audio): %v", err)
+		}
+		return nil
+	}
+
 	var stderrBuf bytes.Buffer
 	mpv.Stderr = &stderrBuf
-
 	if err := mpv.Run(); err != nil {
 		errMsg := strings.TrimSpace(stderrBuf.String())
 		if errMsg != "" {
@@ -73,4 +86,42 @@ func PlayVideo(videoURL string, headers map[string]string, quality string) error
 	}
 
 	return nil
+}
+
+// DownloadVideo downloads the selected stream via yt-dlp with live progress.
+func DownloadVideo(videoURL string, headers map[string]string, quality string, audioOnly bool) error {
+	home, _ := os.UserHomeDir()
+	dlDir := filepath.Join(home, "Downloads")
+	if _, err := os.Stat(dlDir); err != nil {
+		dlDir = "."
+	}
+
+	args := []string{
+		"--no-warnings",
+		"-P", dlDir,
+		"-o", "%(title)s.%(ext)s",
+	}
+
+	if audioOnly {
+		args = append(args, "-f", "bestaudio/best", "-x", "--audio-format", "mp3")
+	} else {
+		q := strings.TrimSpace(strings.ToLower(quality))
+		if q != "" && q != "best" {
+			q = strings.TrimSuffix(q, "p")
+			args = append(args, "-f", fmt.Sprintf("bestvideo[height<=?%s]+bestaudio/best[height<=?%s]/best", q, q))
+		}
+	}
+
+	for k, v := range headers {
+		args = append(args, "--add-header", fmt.Sprintf("%s: %s", k, v))
+	}
+	args = append(args, videoURL)
+
+	cmd := exec.Command("yt-dlp", args...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+
+	fmt.Printf("[mov-cli] 💾 Downloading into %s...\n", dlDir)
+	return cmd.Run()
 }

@@ -3,8 +3,8 @@ package tui
 import (
 	"fmt"
 
-	"github.com/AlecAivazis/survey/v2"
 	"github.com/Addereum/mov-cli/internal/engine"
+	fuzzyfinder "github.com/ktr0731/go-fuzzyfinder"
 )
 
 func SelectResult(results []engine.SearchResult) (engine.SearchResult, error) {
@@ -12,22 +12,22 @@ func SelectResult(results []engine.SearchResult) (engine.SearchResult, error) {
 		return engine.SearchResult{}, fmt.Errorf("no results found")
 	}
 
-	var options []string
-	for _, res := range results {
-		options = append(options, res.Title)
-	}
-
-	prompt := &survey.Select{
-		Message: "Choose Result:",
-		Options: options,
-		PageSize: 15,
-	}
-
-	var selectedIndex int
-	err := survey.AskOne(prompt, &selectedIndex)
+	idx, err := fuzzyfinder.Find(
+		results,
+		func(i int) string {
+			return results[i].Title
+		},
+		fuzzyfinder.WithPromptString("mov-cli > "),
+		fuzzyfinder.WithPreviewWindow(func(i, w, h int) string {
+			if i == -1 {
+				return ""
+			}
+			return fmt.Sprintf("Title:\n  %s\n\nURL:\n  %s\n\n[Enter] Play  •  [Esc] Cancel", results[i].Title, results[i].URL)
+		}),
+	)
 	if err != nil {
 		return engine.SearchResult{}, err
 	}
 
-	return results[selectedIndex], nil
+	return results[idx], nil
 }
