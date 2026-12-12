@@ -54,7 +54,7 @@ jobs:
           build_target darwin arm64
           build_target windows amd64
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-archives
           path: dist/mov-cli_*
@@ -111,7 +111,7 @@ jobs:
           cp /tmp/archbuild/*.pkg.tar.zst dist/
           ls -lh dist/
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: arch-package
           path: dist/*.pkg.tar.zst
