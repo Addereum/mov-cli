@@ -107,7 +107,7 @@ jobs:
           EOF
 
           chown -R builder:builder /tmp/archbuild
-          su - builder -c "cd /tmp/archbuild && makepkg -f --noconfirm"
+          su - builder -c "cd /tmp/archbuild && makepkg -fd --noconfirm"
           cp /tmp/archbuild/*.pkg.tar.zst dist/
           ls -lh dist/
 
