@@ -139,10 +139,6 @@ func playOrDownload(title, streamURL, scraper string, headers map[string]string)
 		fmt.Printf("[mov-cli] ❌ Playback Error: %v\n", err)
 		os.Exit(1)
 	}
-
-	if recPath != "" {
-		fmt.Printf("[mov-cli] ✅ Recording saved to %s\n", recPath)
-	}
 }
 
 func init() {

@@ -45,7 +45,7 @@ func expandHome(p string) string {
 	return p
 }
 
-// ResolveRecordPath turns an optional -o/--output flag (file or directory) into a concrete .ts file path.
+// ResolveRecordPath turns an optional -o/--output flag (file or directory) into a final .mp4 (or custom) file path.
 func ResolveRecordPath(outputPath, title string) (string, error) {
 	safe := strings.Trim(unsafeFilenameChars.ReplaceAllString(title, "_"), "_.-")
 	if safe == "" {
@@ -54,7 +54,7 @@ func ResolveRecordPath(outputPath, title string) (string, error) {
 	if len(safe) > 64 {
 		safe = safe[:64]
 	}
-	autoName := fmt.Sprintf("%s-%s.ts", safe, time.Now().Format("2006-01-02_15-04-05"))
+	autoName := fmt.Sprintf("%s-%s.mp4", safe, time.Now().Format("2006-01-02_15-04-05"))
 
 	if strings.TrimSpace(outputPath) == "" {
 		return filepath.Join(defaultDownloadDir(), autoName), nil
@@ -185,17 +185,24 @@ func playAndRecord(videoURL string, headers map[string]string, quality string, a
 	}
 	ytArgs = append(ytArgs, videoURL)
 
-	outFile, err := os.Create(recordPath)
+	// Always record crash-safely to a temporary .ts file first, then remux losslessly to .mp4 via ffmpeg
+	wantMp4 := strings.HasSuffix(strings.ToLower(recordPath), ".mp4")
+	tsPath := recordPath
+	if wantMp4 {
+		tsPath = strings.TrimSuffix(recordPath, filepath.Ext(recordPath)) + ".part.ts"
+	}
+
+	outFile, err := os.Create(tsPath)
 	if err != nil {
 		return fmt.Errorf("failed to create recording file: %v", err)
 	}
-	defer outFile.Close()
 
 	ytdlp := exec.Command("yt-dlp", ytArgs...)
 	var ytStderr bytes.Buffer
 	ytdlp.Stderr = &ytStderr
 	ytStdout, err := ytdlp.StdoutPipe()
 	if err != nil {
+		_ = outFile.Close()
 		return err
 	}
 
@@ -206,6 +213,7 @@ func playAndRecord(videoURL string, headers map[string]string, quality string, a
 	mpv := exec.Command(resolveMpvPath(), mpvArgs...)
 	mpvStdin, err := mpv.StdinPipe()
 	if err != nil {
+		_ = outFile.Close()
 		return err
 	}
 	if audioOnly {
@@ -217,11 +225,13 @@ func playAndRecord(videoURL string, headers map[string]string, quality string, a
 	}
 
 	if err := ytdlp.Start(); err != nil {
+		_ = outFile.Close()
 		return fmt.Errorf("failed to start yt-dlp: %v", err)
 	}
 	if err := mpv.Start(); err != nil {
 		_ = ytdlp.Process.Kill()
 		_ = ytdlp.Wait()
+		_ = outFile.Close()
 		return fmt.Errorf("failed to start mpv: %v", err)
 	}
 
@@ -240,10 +250,10 @@ func playAndRecord(videoURL string, headers map[string]string, quality string, a
 	_ = ytdlp.Wait()
 	<-copyDone
 	_ = outFile.Sync()
+	_ = outFile.Close()
 
 	if writtenBytes == 0 {
-		_ = outFile.Close()
-		_ = os.Remove(recordPath)
+		_ = os.Remove(tsPath)
 		errMsg := strings.TrimSpace(ytStderr.String())
 		if errMsg != "" {
 			return fmt.Errorf("no stream data recorded:\n%s", errMsg)
@@ -251,7 +261,24 @@ func playAndRecord(videoURL string, headers map[string]string, quality string, a
 		return fmt.Errorf("no stream data recorded (stream may be offline)")
 	}
 
-	fmt.Printf("[mov-cli] 💾 Recorded %.2f MB\n", float64(writtenBytes)/(1024.0*1024.0))
+	if wantMp4 {
+		if _, err := exec.LookPath("ffmpeg"); err == nil {
+			fmt.Println("[mov-cli] 🎞️ Remuxing recording to MP4 (lossless)...")
+			ff := exec.Command("ffmpeg", "-y", "-loglevel", "error", "-i", tsPath, "-c", "copy", "-movflags", "+faststart", recordPath)
+			if err := ff.Run(); err == nil {
+				_ = os.Remove(tsPath)
+				if info, err := os.Stat(recordPath); err == nil {
+					fmt.Printf("[mov-cli] ✅ Saved MP4: %s (%.2f MB)\n", recordPath, float64(info.Size())/(1024.0*1024.0))
+					return nil
+				}
+			}
+		}
+		// Fallback: keep crash-safe .ts file if ffmpeg is missing or failed
+		fmt.Printf("[mov-cli] ⚠️ Remux skipped; kept crash-safe TS: %s (%.2f MB)\n", tsPath, float64(writtenBytes)/(1024.0*1024.0))
+		return nil
+	}
+
+	fmt.Printf("[mov-cli] ✅ Saved recording: %s (%.2f MB)\n", tsPath, float64(writtenBytes)/(1024.0*1024.0))
 	return nil
 }
 
