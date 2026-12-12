@@ -6,10 +6,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -235,6 +237,11 @@ func playAndRecord(videoURL string, headers map[string]string, quality string, a
 		return fmt.Errorf("failed to start mpv: %v", err)
 	}
 
+	// Catch Ctrl+C (SIGINT/SIGTERM) so we always flush .part.ts and remux to .mp4 cleanly!
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
 	// Copy yt-dlp MPEG-TS stream simultaneously to disk and to MPV
 	var writtenBytes int64
 	copyDone := make(chan struct{})
@@ -245,7 +252,21 @@ func playAndRecord(videoURL string, headers map[string]string, quality string, a
 		writtenBytes, _ = io.Copy(mpvStdin, tee)
 	}()
 
-	_ = mpv.Wait()
+	mpvDone := make(chan error, 1)
+	go func() {
+		mpvDone <- mpv.Wait()
+	}()
+
+	select {
+	case <-mpvDone:
+		// User closed MPV window normally
+	case <-sigCh:
+		// User pressed Ctrl+C in terminal -> stop MPV & yt-dlp gracefully, then remux!
+		fmt.Println("\n[mov-cli] ⏹️ Stopping recording cleanly...")
+		_ = mpv.Process.Kill()
+		<-mpvDone
+	}
+
 	_ = ytdlp.Process.Kill()
 	_ = ytdlp.Wait()
 	<-copyDone
