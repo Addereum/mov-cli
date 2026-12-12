@@ -36,7 +36,7 @@ jobs:
             mkdir -p "${stage}/plugins"
             echo "Building mov-cli ${TAG} for ${goos}/${goarch}..."
             CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" \
-              go build -trimpath -ldflags="-s -w" -o "${stage}/mov-cli${ext}" .
+              go build -trimpath -ldflags="-s -w -X github.com/Addereum/mov-cli/cmd.Version=${TAG}" -o "${stage}/mov-cli${ext}" .
             cp -r plugins/*.js "${stage}/plugins/"
             cp README.md "${stage}/"
 
@@ -96,7 +96,7 @@ jobs:
           build() {
             cd "/tmp/archbuild/mov-cli"
             export CGO_ENABLED=0
-            go build -trimpath -ldflags "-s -w" -o "\$srcdir/mov-cli" .
+            go build -trimpath -ldflags "-s -w -X github.com/Addereum/mov-cli/cmd.Version=${GITHUB_REF_NAME}" -o "\$srcdir/mov-cli" .
           }
 
           package() {

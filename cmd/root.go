@@ -17,6 +17,7 @@ import (
 )
 
 var (
+	Version      = "v5-dev"
 	scraperFlag  string
 	qualityFlag  string
 	audioFlag    bool
@@ -27,9 +28,10 @@ var (
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "mov-cli [query]",
-	Short: "Watch everything from your terminal",
-	Args:  cobra.ArbitraryArgs,
+	Use:     "mov-cli [query]",
+	Short:   "Watch everything from your terminal",
+	Version: Version,
+	Args:    cobra.ArbitraryArgs,
 	Run: func(cmd *cobra.Command, args []string) {
 		// Watch-History & Resume mode (-H / --history)
 		if historyFlag {
