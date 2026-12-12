@@ -75,10 +75,22 @@ func PlayVideo(videoURL string, headers map[string]string, quality string, audio
 		return nil
 	}
 
-	var stderrBuf bytes.Buffer
-	mpv.Stderr = &stderrBuf
+	var outBuf bytes.Buffer
+	mpv.Stdout = &outBuf
+	mpv.Stderr = &outBuf
 	if err := mpv.Run(); err != nil {
-		errMsg := strings.TrimSpace(stderrBuf.String())
+		// Extract the most helpful error line from mpv/ytdl_hook output
+		var errLines []string
+		for _, line := range strings.Split(outBuf.String(), "\n") {
+			t := strings.TrimSpace(line)
+			if strings.Contains(t, "ERROR:") || strings.Contains(t, "Failed to") || strings.Contains(t, "Exiting...") {
+				errLines = append(errLines, t)
+			}
+		}
+		if len(errLines) > 0 {
+			return fmt.Errorf("%s", strings.Join(errLines, "\n"))
+		}
+		errMsg := strings.TrimSpace(outBuf.String())
 		if errMsg != "" {
 			return fmt.Errorf("mpv exited with error: %v\n%s", err, errMsg)
 		}
